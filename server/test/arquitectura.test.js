@@ -172,6 +172,34 @@ test('la API se niega a arrancar en producción sin verificar el certificado de 
   assert.equal(lanzar({ NODE_ENV: 'development' }).status, 0, 'en desarrollo sí arranca')
 })
 
+test('sin certificado de CA solo se acepta una base en esta máquina: una remota nunca se conecta sin verificar', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const lanzar = (env) => spawnSync(process.execPath, ['--input-type=module', '-e',
+    "const { pool } = await import('./src/db.js'); console.log(JSON.stringify(pool.options.ssl ?? null)); process.exit(0)"], {
+    cwd: path.join(RAIZ, 'server'), encoding: 'utf8', env: { PATH: process.env.PATH, ...env },
+  })
+  // Como se corrían las migraciones: sin NODE_ENV y contra una base remota.
+  const remotas = [
+    { DATABASE_URL: 'postgres://u:p@db.example.invalid:25060/x?sslmode=require' },
+    { DATABASE_URL: 'postgres://u:p@db.example.invalid:25060/x?sslmode=disable' },
+    { DATABASE_URL: 'postgres://u:p@db.example.invalid:25060/x' },
+    { DATABASE_URL: 'postgres://u:p@localhost:5432/x?host=db.example.invalid' },
+    { DATABASE_URL: 'postgres:///x', PGHOST: 'db.example.invalid' },
+    { PGHOST: 'db.example.invalid' },
+  ]
+  for (const env of remotas) {
+    const r = lanzar(env)
+    assert.notEqual(r.status, 0, `debía negarse: ${JSON.stringify(env)} → ssl ${r.stdout}`)
+    assert.match(r.stderr, /DATABASE_CA_CERT es obligatorio/)
+  }
+  for (const url of ['postgres://u:p@127.0.0.1:1/x', 'postgres://u:p@localhost:1/x?sslmode=require', 'postgres://u:p@[::1]:1/x']) {
+    assert.equal(lanzar({ DATABASE_URL: url }).status, 0, `una base local sí se acepta: ${url}`)
+  }
+  const conCA = lanzar({ DATABASE_URL: remotas[0].DATABASE_URL, DATABASE_CA_CERT: 'CA-DE-PRUEBA' })
+  assert.equal(conCA.status, 0, conCA.stderr)
+  assert.deepEqual(JSON.parse(conCA.stdout), { ca: 'CA-DE-PRUEBA', rejectUnauthorized: true })
+})
+
 // ── Mantenibilidad: los archivos grandes no pueden seguir creciendo ───────────
 // Un archivo de más de 1,000 líneas es difícil de cambiar sin romper algo. Los que ya lo eran se
 // congelan en su tamaño actual (un «trinquete»): pueden encogerse, nunca crecer. Al dividir uno,

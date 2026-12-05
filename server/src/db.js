@@ -3,18 +3,24 @@ import pg from 'pg'
 const { DATABASE_URL, DATABASE_CA_CERT } = process.env
 
 // DigitalOcean Managed PostgreSQL exige TLS. Con DATABASE_CA_CERT (el
-// certificado de CA del panel de la base) se valida el servidor; sin él, solo
-// se acepta en desarrollo local.
+// certificado de CA del panel de la base) se valida el servidor. Sin él solo se
+// acepta una base en esta misma máquina: cifrar sin verificar contra una base
+// remota deja que cualquiera en el camino se haga pasar por ella y capture la
+// contraseña (así se corrían las migraciones con el usuario administrador).
+function esBaseLocal(url) {
+  const u = url ? new URL(url) : null
+  // Mismo orden que usa `pg`: ?host= manda sobre el de la URL; sin ninguno, PGHOST.
+  const host = u?.searchParams.get('host') || decodeURIComponent(u?.hostname ?? '') || process.env.PGHOST || 'localhost'
+  return host.startsWith('/') || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)
+}
+
 function sslConfig() {
   if (DATABASE_CA_CERT) return { ca: DATABASE_CA_CERT, rejectUnauthorized: true }
-  // En producción nunca se acepta un servidor sin verificar (suplantación), ni una conexión sin TLS,
-  // aunque la URL no traiga `sslmode`.
   if (process.env.NODE_ENV === 'production') {
     throw new Error('DATABASE_CA_CERT es obligatorio en producción')
   }
-  if (/sslmode=/.test(DATABASE_URL ?? '')) {
-    console.warn('[db] DATABASE_CA_CERT no definido: TLS cifrado pero sin verificar el servidor')
-    return { rejectUnauthorized: false }
+  if (!esBaseLocal(DATABASE_URL)) {
+    throw new Error('DATABASE_CA_CERT es obligatorio para una base remota (certificado de CA del panel de la base)')
   }
   return undefined
 }

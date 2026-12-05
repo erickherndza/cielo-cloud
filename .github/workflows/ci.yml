@@ -51,6 +51,9 @@ jobs:
           npm audit --audit-level=low
           npm audit --audit-level=low --prefix server
 
+      - name: Los overrides de dependencias siguen funcionando
+        run: node scripts/test-overrides.mjs
+
       - name: Tipos (tsc)
         run: npx tsc --noEmit
 
