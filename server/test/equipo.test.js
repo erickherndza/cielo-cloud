@@ -30,15 +30,15 @@ async function empresaConAdmin(sufijo) {
 
 test('el administrador invita, la persona entra con su rol y recibe el correo con enlace', async () => {
   const { id, A } = await empresaConAdmin('1')
-  const r = await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: 'Nuevo@T.com ', rol: 'auxiliar' })
+  const r = await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: `Nuevo${RUN}@T.com `, rol: 'auxiliar' })
   assert.equal(r.statusCode, 201)
   assert.equal(r.json().enviado, true)
   const m = enviados.at(-1)
-  assert.equal(m.to, 'nuevo@t.com')
-  assert.match(m.text, /https:\/\/web\.test\/registro\?correo=nuevo%40t\.com/)
+  assert.equal(m.to, `nuevo${RUN}@t.com`)
+  assert.ok(m.text.includes(`https://web.test/registro?correo=nuevo${RUN}%40t.com`))
   assert.match(m.text, /Auxiliar de nómina/)
 
-  const B = tok(`ub${RUN}`, 'nuevo@t.com')
+  const B = tok(`ub${RUN}`, `nuevo${RUN}@t.com`)
   const mis = (await call('GET', '/api/empresas', B)).json()
   assert.equal(mis.length, 1)
   assert.equal(mis[0].id, id)
@@ -65,19 +65,37 @@ test('rechaza correo o rol inválidos, duplicados y miembros que ya están', asy
 
 test('revocar una invitación impide entrar; reenviar manda otro correo', async () => {
   const { id, A } = await empresaConAdmin('3')
-  const inv = (await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: 'rev@t.com', rol: 'auxiliar' })).json()
+  const inv = (await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: `rev${RUN}@t.com`, rol: 'auxiliar' })).json()
   const antes = enviados.length
   assert.equal((await call('POST', `/api/empresas/${id}/equipo/invitaciones/${inv.id}/reenviar`, A)).statusCode, 200)
   assert.equal(enviados.length, antes + 1)
   assert.equal((await call('POST', `/api/empresas/${id}/equipo/invitaciones/${inv.id}/revocar`, A)).statusCode, 200)
-  const mis = (await call('GET', '/api/empresas', tok(`rev${RUN}`, 'rev@t.com'))).json()
+  const mis = (await call('GET', '/api/empresas', tok(`rev${RUN}`, `rev${RUN}@t.com`))).json()
   assert.equal(mis.length, 0)
+})
+
+test('la invitación ya está guardada cuando llega la respuesta, aunque el COMMIT tarde', async (t) => {
+  const { id, A } = await empresaConAdmin('c')
+  const conectar = pool.connect.bind(pool)
+  t.mock.method(pool, 'connect', async () => {
+    const c = await conectar()
+    const consulta = c.query, soltar = c.release
+    c.query = async (...x) => {
+      if (x[0] === 'COMMIT') await new Promise(r => setTimeout(r, 150))
+      return consulta.apply(c, x)
+    }
+    c.release = (...x) => { c.query = consulta; c.release = soltar; return soltar.apply(c, x) }
+    return c
+  })
+  const r = await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: `lenta${RUN}@t.com`, rol: 'auxiliar' })
+  assert.equal(r.statusCode, 201)
+  assert.equal((await call('POST', `/api/empresas/${id}/equipo/invitaciones/${r.json().id}/reenviar`, A)).statusCode, 200)
 })
 
 test('cambiar rol, quitar, y no dejar la empresa sin administrador', async () => {
   const { id, A } = await empresaConAdmin('4')
-  await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: 'cam@t.com', rol: 'auxiliar' })
-  const B = tok(`cam${RUN}`, 'cam@t.com')
+  await call('POST', `/api/empresas/${id}/equipo/invitaciones`, A, { email: `cam${RUN}@t.com`, rol: 'auxiliar' })
+  const B = tok(`cam${RUN}`, `cam${RUN}@t.com`)
   await call('GET', '/api/empresas', B)
 
   const ch = await call('PUT', `/api/empresas/${id}/equipo/miembros/cam${RUN}`, A, { rol: 'analista' })

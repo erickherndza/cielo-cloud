@@ -200,6 +200,27 @@ test('sin certificado de CA solo se acepta una base en esta máquina: una remota
   assert.deepEqual(JSON.parse(conCA.stdout), { ca: 'CA-DE-PRUEBA', rejectUnauthorized: true })
 })
 
+test('ninguna ruta responde con éxito dentro de una transacción (el cliente recibiría la respuesta antes del COMMIT)', () => {
+  // `return reply.code(201).send(…)` dentro de conContexto/conEmpresa envía la respuesta y la espera ANTES
+  // de confirmar: la siguiente petición no ve los datos, y si el COMMIT falla el cliente creyó que se guardó.
+  // Lo correcto: `reply.code(201); return datos`. Los rechazos 4xx/5xx sí pueden responder dentro.
+  const lineas = fs.readFileSync(path.join(RAIZ, 'server/src/index.js'), 'utf8').split('\n')
+  const mal = []
+  let abiertos = 0, transacciones = 0
+  lineas.forEach((l, i) => {
+    const inicio = abiertos > 0 ? 0 : l.search(/(?<!function )\bcon(Contexto|Empresa)\(/)
+    if (inicio < 0) return
+    if (abiertos === 0) transacciones++
+    for (const ch of l.slice(inicio)) {
+      if (ch === '(') abiertos++
+      if (ch === ')' && --abiertos === 0) break
+    }
+    if (abiertos > 0 && /reply(?![\w.]*\.code\([45]\d\d\))[^;]*\.send\(/.test(l)) mal.push(`línea ${i + 1}: ${l.trim()}`)
+  })
+  assert.ok(transacciones > 10, `la regla no está encontrando las transacciones (${transacciones})`)
+  assert.deepEqual(mal, [])
+})
+
 // ── Mantenibilidad: los archivos grandes no pueden seguir creciendo ───────────
 // Un archivo de más de 1,000 líneas es difícil de cambiar sin romper algo. Los que ya lo eran se
 // congelan en su tamaño actual (un «trinquete»): pueden encogerse, nunca crecer. Al dividir uno,

@@ -569,7 +569,9 @@ export function buildApp({
       }
       await registrarEquipo(c, req, id, `INVITAR ${email} (${nuevoRol})`)
       const enviado = await correoInvitacion(c, req, id, email, nuevoRol, req.user.email)
-      return reply.code(201).send({ ...fila, enviado })
+      // Sin `.send()` aquí: la respuesta debe salir DESPUÉS del COMMIT de la transacción.
+      reply.code(201)
+      return { ...fila, enviado }
     }))
 
   app.post('/api/empresas/:empresaId/equipo/invitaciones/:id/reenviar', (req, reply) =>
